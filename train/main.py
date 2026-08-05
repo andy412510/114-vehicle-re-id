@@ -127,7 +127,8 @@ def main_worker(args):
 
     cudnn.benchmark = True
 
-    sys.stdout = Logger(osp.join(args.logs_dir, 'log.txt'))
+    # append so a resumed run keeps the log history of the interrupted one
+    sys.stdout = Logger(osp.join(args.logs_dir, 'log.txt'), append=bool(args.resume))
     print("==========\nArgs:{}\n==========".format(args))
 
     # Create datasets
@@ -138,6 +139,14 @@ def main_worker(args):
 
     # Create model
     model = create_model(args)
+
+    # Resume from an interrupted run: restore weights, start epoch and best mAP
+    if args.resume:
+        checkpoint = load_checkpoint(args.resume)
+        model.load_state_dict(checkpoint['state_dict'])
+        start_epoch = checkpoint['epoch']
+        best_mAP = checkpoint['best_mAP']
+        print("=> Resume from epoch {}  best mAP: {:5.1%}".format(start_epoch, best_mAP))
 
     # Evaluator
     evaluator = Evaluator(model)
@@ -152,6 +161,9 @@ def main_worker(args):
     elif args.optimizer == 'SGD':
         optimizer = torch.optim.SGD(params, lr=args.lr, momentum=0.9, weight_decay=args.weight_decay)
     lr_scheduler = torch.optim.lr_scheduler.StepLR(optimizer, step_size=args.step_size, gamma=0.1)
+    # fast-forward the lr decay to the resumed epoch (optimizer state is not checkpointed)
+    for _ in range(start_epoch):
+        lr_scheduler.step()
 
     # Trainer
     trainer = Trainer(model)
@@ -178,7 +190,7 @@ def main_worker(args):
     eps = args.eps
     print('Clustering criterion: eps: {:.3f}'.format(eps))
     cluster = DBSCAN(eps=eps, min_samples=4, metric='precomputed', n_jobs=-1)
-    for epoch in range(args.epochs):
+    for epoch in range(start_epoch, args.epochs):
         with torch.no_grad():
             print('==> Create pseudo labels for unlabeled data')
             features, _ = extract_features(model, cluster_loader, print_freq=50)
@@ -186,7 +198,10 @@ def main_worker(args):
             # release cached blocks so faiss can cudaMalloc its temp buffer
             torch.cuda.empty_cache()
             # select & cluster images as training set of this epochs
-            rerank_dist = compute_jaccard_distance(features, k1=args.k1, k2=args.k2)
+            # dense N^2 matrices need ~51 GB at VehicleID scale (113k images) and get
+            # OOM-killed; the sparse path yields identical DBSCAN labels with O(N*k) memory
+            use_sparse_jaccard = len(dataset.train) > 50000
+            rerank_dist = compute_jaccard_distance(features, k1=args.k1, k2=args.k2, sparse=use_sparse_jaccard)
             pseudo_labels = cluster.fit_predict(rerank_dist)
             feature_memory.labels = torch.Tensor(pseudo_labels).cuda()
             num_cluster = len(set(pseudo_labels)) - (1 if -1 in pseudo_labels else 0)
@@ -329,6 +344,8 @@ if __name__ == '__main__':
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--print-freq', type=int, default=20)
     parser.add_argument('--eval-step', type=int, default=10)
+    parser.add_argument('--resume', type=str, metavar='PATH', default='',
+                        help="path to checkpoint.pth.tar; restores weights, start epoch and best mAP")
     parser.add_argument('--temp', type=float, default=0.05,
                         help="temperature for scaling contrastive loss")
     # path

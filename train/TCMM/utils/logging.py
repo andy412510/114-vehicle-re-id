@@ -6,12 +6,12 @@ from .osutils import mkdir_if_missing
 
 
 class Logger(object):
-    def __init__(self, fpath=None):
+    def __init__(self, fpath=None, append=False):
         self.console = sys.stdout
         self.file = None
         if fpath is not None:
             mkdir_if_missing(os.path.dirname(fpath))
-            self.file = open(fpath, 'w')
+            self.file = open(fpath, 'a' if append else 'w')
 
     def __del__(self):
         self.close()

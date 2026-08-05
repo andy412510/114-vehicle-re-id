@@ -1,6 +1,7 @@
 from __future__ import print_function, absolute_import
 import os.path as osp
 import glob
+import random
 import re
 from ..utils.data import BaseImageDataset
 import os
@@ -18,41 +19,68 @@ class VehicleID(BaseImageDataset):
     """
     dataset_dir = 'VehicleID'
 
-    def __init__(self, root, verbose=True, test_size=800, **kwargs):
+    def __init__(self, root, verbose=True, test_size=800, official_split=False, **kwargs):
         super(VehicleID, self).__init__()
         self.root = root
         self.dataset_dir = osp.join(self.root, self.dataset_dir)
         self.img_dir = osp.join(self.dataset_dir, 'image')
         self.train_list = osp.join(self.dataset_dir, 'train_test_split', 'train_list.txt')
         self.test_list_file = osp.join(self.dataset_dir, 'train_test_split', 'test_list_{}.txt'.format(test_size))
-        
+
         self._check_before_run()
-        
+
         train = self._process_split(self.train_list, relabel=True)
-        
+
         # Split test set into query and gallery
-        test_data = self._process_split(self.test_list_file, relabel=False)
-        query = []
-        gallery = []
-        pid_dict = {}
-        for img_path, pid, camid in test_data:
-            if pid not in pid_dict:
-                query.append((img_path, pid, camid))
-                pid_dict[pid] = True
-            else:
-                gallery.append((img_path, pid, camid))
+        self.test_data = self._process_split(self.test_list_file, relabel=False)
+        if official_split:
+            self.resplit_official()
+        else:
+            query = []
+            gallery = []
+            pid_dict = {}
+            # VehicleID has no camera labels; the evaluation protocol drops gallery
+            # samples with the same pid AND camid as the query, so query and gallery
+            # must get distinct dummy camids or every true match is filtered out
+            # ("No valid query" crash in mean_ap)
+            for img_path, pid, camid in self.test_data:
+                if pid not in pid_dict:
+                    query.append((img_path, pid, 0))
+                    pid_dict[pid] = True
+                else:
+                    gallery.append((img_path, pid, 1))
+            self.query = query
+            self.gallery = gallery
 
         if verbose:
-            print("=> VehicleID loaded (test size: {})".format(test_size))
-            self.print_dataset_statistics(train, query, gallery)
+            print("=> VehicleID loaded (test size: {}, official split: {})".format(test_size, official_split))
+            self.print_dataset_statistics(train, self.query, self.gallery)
 
         self.train = train
-        self.query = query
-        self.gallery = gallery
 
         self.num_train_pids, self.num_train_imgs, self.num_train_cams = self.get_imagedata_info(self.train)
         self.num_query_pids, self.num_query_imgs, self.num_query_cams = self.get_imagedata_info(self.query)
         self.num_gallery_pids, self.num_gallery_imgs, self.num_gallery_cams = self.get_imagedata_info(self.gallery)
+
+    def resplit_official(self):
+        """Official VehicleID protocol (as in CLIP-ReID): for each test id,
+        randomly pick one image as gallery and use the rest as query.
+        Call again to redraw the gallery sampling for multi-trial evaluation."""
+        pid_imgs = {}
+        for img_path, pid, _ in self.test_data:
+            pid_imgs.setdefault(pid, []).append(img_path)
+        query = []
+        gallery = []
+        # distinct dummy camids for the same reason as the default split above
+        for pid, imgs in pid_imgs.items():
+            g_idx = random.randrange(len(imgs))
+            for i, img_path in enumerate(imgs):
+                if i == g_idx:
+                    gallery.append((img_path, pid, 1))
+                else:
+                    query.append((img_path, pid, 0))
+        self.query = query
+        self.gallery = gallery
 
     def _check_before_run(self):
         """Check if all files are available before going deeper"""

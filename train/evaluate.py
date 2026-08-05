@@ -13,7 +13,7 @@ from torch import nn
 from torch.backends import cudnn
 from torch.utils.data import DataLoader
 from TCMM import datasets, models
-from TCMM.evaluators import Evaluator
+from TCMM.evaluators import Evaluator, extract_features, pairwise_distance, evaluate_all
 from TCMM.utils.data import IterLoader
 from TCMM.utils.data import transforms as T
 from TCMM.utils.data.sampler import RandomMultipleGallerySampler
@@ -118,18 +118,12 @@ def main_worker(args):
 
     cudnn.benchmark = True
 
-    sys.stdout = Logger(osp.join(args.logs_dir, 'log.txt'))
+    # append so evaluating into an existing run dir never wipes its train log
+    sys.stdout = Logger(osp.join(args.logs_dir, 'log.txt'), append=True)
     print("==========\nArgs:{}\n==========".format(args))
-
-    # Create datasets
-    print("==> Load unlabeled dataset")
-    dataset = get_data(args.dataset, args.data_dir)
-    test_loader = get_test_loader(args, dataset, args.height, args.width, args.batch_size, args.workers)
 
     # Create model
     model = create_model(args)
-    # Evaluator
-    evaluator = Evaluator(model)
     print('==> Test with the best model:')
     checkpoint = load_checkpoint(args.resume)
     state_dict = checkpoint['state_dict']
@@ -138,7 +132,41 @@ def main_worker(args):
     else:
         model.module.load_state_dict(state_dict)
 
-    evaluator.evaluate(test_loader, dataset.query, dataset.gallery, cmc_flag=True)
+    if args.dataset == 'VehicleID':
+        # official VehicleID protocol (as in CLIP-ReID): for each test size,
+        # gallery = one random image per id / query = the rest, averaged over
+        # 10 random gallery draws
+        for test_size in (800, 1600, 2400):
+            print('\n==> VehicleID official protocol, test size: {}'.format(test_size))
+            dataset = datasets.create(args.dataset, args.data_dir,
+                                      test_size=test_size, official_split=True)
+            test_loader = get_test_loader(args, dataset, args.height, args.width,
+                                          args.batch_size, args.workers)
+            # the query/gallery union is the whole test list on every trial;
+            # only the split changes, so features are extracted once per size
+            features, _ = extract_features(model, test_loader)
+            rank1_list, rank5_list, mAP_list = [], [], []
+            for trial in range(10):
+                if trial > 0:
+                    dataset.resplit_official()
+                distmat, query_features, gallery_features = \
+                    pairwise_distance(features, dataset.query, dataset.gallery)
+                cmc_scores, mAP = evaluate_all(query_features, gallery_features, distmat,
+                                               query=dataset.query, gallery=dataset.gallery,
+                                               cmc_flag=True)
+                print(' * trial {}: rank-1: {:4.1%}  rank-5: {:4.1%}  mAP: {:4.1%}'
+                      .format(trial, cmc_scores[0], cmc_scores[4], mAP))
+                rank1_list.append(cmc_scores[0])
+                rank5_list.append(cmc_scores[4])
+                mAP_list.append(mAP)
+            print('\n * test{} average over 10 trials: rank-1: {:4.1%}  rank-5: {:4.1%}  mAP: {:4.1%}\n'
+                  .format(test_size, np.mean(rank1_list), np.mean(rank5_list), np.mean(mAP_list)))
+    else:
+        print("==> Load unlabeled dataset")
+        dataset = get_data(args.dataset, args.data_dir)
+        test_loader = get_test_loader(args, dataset, args.height, args.width, args.batch_size, args.workers)
+        evaluator = Evaluator(model)
+        evaluator.evaluate(test_loader, dataset.query, dataset.gallery, cmc_flag=True)
 
     end_time = time.monotonic()
     print('Total running time: ', timedelta(seconds=end_time - start_time))
