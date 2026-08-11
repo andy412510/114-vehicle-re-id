@@ -66,22 +66,18 @@ def _dedup_pick(cand_idx, labels_np, k):
     return picked
 
 
-def anchor(batch_input, batch_labels, indexes, feature_memory, k, temp, momentum, ban_lists=None, neg_dedup=False):
+def anchor(batch_input, batch_labels, indexes, feature_memory, k, temp, momentum, neg_dedup=False):
     """
     The anchor contrastive loss implementation in our paper.(Andy Zhu)
     The idea is to find the hardest same cluster sample as positive sample. (the minimum cosine similarity)
     And find K hard different cluster samples as negative samples. (the maximum cosine similarity)
     Finally, update feature memory by momentum update.
 
-    ban_lists: (ban_flat cuda LongTensor, ban_offsets numpy int64 array). Instances that are
-    jaccard-close to the anchor (share k-reciprocal neighbors) are likely the same identity
-    that DBSCAN failed to link, so they are excluded from the negative pool to avoid
-    false-negative repulsion. Positives are unaffected.
+    Note: this branch (wo_ban_list) has the jaccard ban list removed, so every
+    out-of-cluster instance is eligible as a hard negative.
     """
     instance_m = feature_memory.features.clone().detach()
     mat = torch.matmul(batch_input, instance_m.transpose(0, 1))
-    if ban_lists is not None:
-        ban_flat, ban_offsets = ban_lists
     labels_np = feature_memory.labels.cpu().numpy().astype(np.int64) if neg_dedup else None
     cand_pool = min(2048, mat.size(1))
     positives = []
@@ -91,13 +87,8 @@ def anchor(batch_input, batch_labels, indexes, feature_memory, k, temp, momentum
         pos = mat[i, pos_labels]
         positives.append(pos[torch.argmin(pos)])
         neg_labels = (feature_memory.labels != batch_labels[i])  # pseudo labels w/ -1
-        # neg_labels = torch.logical_and(feature_memory.labels != batch_labels[i], feature_memory.labels != -1)  # ignore -1
+        #neg_labels = torch.logical_and(feature_memory.labels != batch_labels[i], feature_memory.labels != -1)  # ignore -1
         row = mat[i]
-        if ban_lists is not None:
-            idx_i = int(indexes[i])
-            ban_i = ban_flat[ban_offsets[idx_i]:ban_offsets[idx_i + 1]]
-            row = row.clone()
-            row[ban_i] = -2.
         if neg_dedup:
             # at most one (the hardest) instance per cluster: same-identity fragments
             # occupy few clusters, so false-negative repulsion is capped near K=4 levels
@@ -203,7 +194,6 @@ class ClusterMemory(nn.Module, ABC):
         #     patch_loss = patch_loss + self.criterion(patch_out[i,:], contrast_targets)
 
         anchor_out = anchor(inputs, targets, indexes, feature_memory, k, self.temp, self.momentum,
-                            ban_lists=getattr(self, 'ban_lists', None),
                             neg_dedup=getattr(self, 'neg_dedup', False))
         anchor_loss = self.criterion(anchor_out, contrast_targets)
 
@@ -214,8 +204,10 @@ class ClusterMemory(nn.Module, ABC):
         outputs /= self.temp
         loss = F.cross_entropy(outputs, targets)
 
-        # return loss + patch_loss
+        # wo_ban_list branch: all three terms active, so removing the jaccard ban list
+        # actually changes training (it only ever affected anchor_loss).
         return loss + anchor_loss + patch_loss
+        # return loss + patch_loss
         # return loss
 
 

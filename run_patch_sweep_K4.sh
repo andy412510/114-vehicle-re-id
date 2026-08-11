@@ -3,7 +3,7 @@
 # Fresh 40-epoch training for --patch-rate = 0.2, 0.3, ... , 1.0 (9 runs).
 # Config mirrors veID_512_113.sh EXCEPT: K=4, NO --neg-dedup, 40 epochs.
 #   (dropping --neg-dedup takes the fast GPU-sort path in cm.py anchor(); the jaccard
-#    ban-list is still applied since main.py sets memory.ban_lists unconditionally.)
+#    ban-list has been removed entirely on the wo_ban_list branch.)
 # Each rate:  (1) train to 40 epochs  -> record best mAP (evals at 10/20/30/40)
 #             (2) evaluate model_best  -> official protocol Test800/1600/2400 (10-trial avg)
 # Each rate gets its own --logs-dir so model_best.pth.tar / log.txt never collide.

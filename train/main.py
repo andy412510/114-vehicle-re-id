@@ -10,7 +10,6 @@ import time
 from datetime import timedelta
 import os
 from sklearn.cluster import DBSCAN
-from scipy.sparse import issparse as scipy_issparse
 import torch
 from torch import nn
 from torch.backends import cudnn
@@ -205,19 +204,6 @@ def main_worker(args):
             pseudo_labels = cluster.fit_predict(rerank_dist)
             feature_memory.labels = torch.Tensor(pseudo_labels).cuda()
             num_cluster = len(set(pseudo_labels)) - (1 if -1 in pseudo_labels else 0)
-
-            # jaccard-close pairs (dist < 1, i.e. sharing k-reciprocal neighbors) that ended up
-            # in different clusters are mostly the same identity: ban them from the negative
-            # pool of the anchor loss instead of pushing them apart as hard negatives
-            if scipy_issparse(rerank_dist):
-                ban_flat = torch.from_numpy(rerank_dist.tocsr().indices.astype(np.int64)).cuda()
-                ban_offsets = rerank_dist.tocsr().indptr.astype(np.int64)
-            else:
-                ban_rows = [np.where(rerank_dist[i] < 1.0)[0] for i in range(rerank_dist.shape[0])]
-                ban_offsets = np.zeros(len(ban_rows) + 1, dtype=np.int64)
-                np.cumsum([len(r) for r in ban_rows], out=ban_offsets[1:])
-                ban_flat = torch.from_numpy(np.concatenate(ban_rows)).cuda()
-                del ban_rows
             del rerank_dist
 
         # generate new dataset and calculate cluster centers
@@ -243,7 +229,6 @@ def main_worker(args):
         memory = ClusterMemory(model.module.num_features, num_cluster, temp=args.temp,
                                momentum=args.momentum, use_hard=args.use_hard).cuda()
         memory.features = F.normalize(cluster_features, dim=1).cuda()
-        memory.ban_lists = (ban_flat, ban_offsets)
         memory.neg_dedup = args.neg_dedup
 
         trainer.memory = memory
