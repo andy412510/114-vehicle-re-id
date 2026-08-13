@@ -66,7 +66,8 @@ def _dedup_pick(cand_idx, labels_np, k):
     return picked
 
 
-def anchor(batch_input, batch_labels, indexes, feature_memory, k, temp, momentum, neg_dedup=False):
+def anchor(batch_input, batch_labels, indexes, feature_memory, k, temp, momentum, neg_dedup=False,
+           ignore_outliers=False):
     """
     The anchor contrastive loss implementation in our paper.(Andy Zhu)
     The idea is to find the hardest same cluster sample as positive sample. (the minimum cosine similarity)
@@ -75,6 +76,9 @@ def anchor(batch_input, batch_labels, indexes, feature_memory, k, temp, momentum
 
     Note: this branch (wo_ban_list) has the jaccard ban list removed, so every
     out-of-cluster instance is eligible as a hard negative.
+
+    ignore_outliers: drop DBSCAN outliers (pseudo label -1) from the negative pool.
+    Positives are unaffected either way, since batch labels never contain -1.
     """
     instance_m = feature_memory.features.clone().detach()
     mat = torch.matmul(batch_input, instance_m.transpose(0, 1))
@@ -86,8 +90,11 @@ def anchor(batch_input, batch_labels, indexes, feature_memory, k, temp, momentum
         pos_labels = (feature_memory.labels == batch_labels[i])
         pos = mat[i, pos_labels]
         positives.append(pos[torch.argmin(pos)])
-        neg_labels = (feature_memory.labels != batch_labels[i])  # pseudo labels w/ -1
-        #neg_labels = torch.logical_and(feature_memory.labels != batch_labels[i], feature_memory.labels != -1)  # ignore -1
+        if ignore_outliers:
+            neg_labels = torch.logical_and(feature_memory.labels != batch_labels[i],
+                                           feature_memory.labels != -1)  # ignore -1
+        else:
+            neg_labels = (feature_memory.labels != batch_labels[i])  # pseudo labels w/ -1
         row = mat[i]
         if neg_dedup:
             # at most one (the hardest) instance per cluster: same-identity fragments
@@ -193,22 +200,31 @@ class ClusterMemory(nn.Module, ABC):
         # for i in range(patch_out.size(0)):
         #     patch_loss = patch_loss + self.criterion(patch_out[i,:], contrast_targets)
 
-        anchor_out = anchor(inputs, targets, indexes, feature_memory, k, self.temp, self.momentum,
-                            neg_dedup=getattr(self, 'neg_dedup', False))
-        anchor_loss = self.criterion(anchor_out, contrast_targets)
+        # loss_terms selects which of the paper's three terms are summed:
+        #   anc -> anchor_loss, tok -> patch_loss, pro -> cluster prototype loss
+        # default is all three; set via --loss-terms so ablations need no code edit.
+        terms = getattr(self, 'loss_terms', ('anc', 'tok', 'pro'))
 
+        total = 0.
+        if 'tok' in terms:
+            total = total + patch_loss
 
-        if self.use_hard:
+        if 'anc' in terms:
+            anchor_out = anchor(inputs, targets, indexes, feature_memory, k, self.temp, self.momentum,
+                                neg_dedup=getattr(self, 'neg_dedup', False),
+                                ignore_outliers=getattr(self, 'ignore_outliers', False))
+            total = total + self.criterion(anchor_out, contrast_targets)
+
+        if 'pro' in terms:
+            if not self.use_hard:
+                # there is no soft/mean-centroid path in this file; the old code fell
+                # through to `outputs /= self.temp` and raised NameError instead
+                raise NotImplementedError("L_pro requires use_hard=True (cm_hard is the only path)")
             outputs = cm_hard(inputs, targets, self.features, self.momentum)
+            outputs = outputs / self.temp
+            total = total + F.cross_entropy(outputs, targets)
 
-        outputs /= self.temp
-        loss = F.cross_entropy(outputs, targets)
-
-        # wo_ban_list branch: all three terms active, so removing the jaccard ban list
-        # actually changes training (it only ever affected anchor_loss).
-        return loss + anchor_loss + patch_loss
-        # return loss + patch_loss
-        # return loss
+        return total
 
 
 #                           佛祖保佑，Bug全修

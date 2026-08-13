@@ -108,6 +108,12 @@ def create_model(args):
 
 def main():
     args = parser.parse_args()
+    terms = [t.strip() for t in args.loss_terms.split(',') if t.strip()]
+    unknown = set(terms) - {'anc', 'tok', 'pro'}
+    if unknown or not terms:
+        raise SystemExit("--loss-terms must be a non-empty subset of anc,tok,pro "
+                         "(got {!r})".format(args.loss_terms))
+    print('loss terms: {}'.format(terms))
     pretrain_name = osp.splitext(osp.basename(args.pretrained_path))[0]
     args.logs_dir = osp.join(args.logs_dir, args.dataset, pretrain_name)
     if args.seed is not None:
@@ -230,6 +236,8 @@ def main_worker(args):
                                momentum=args.momentum, use_hard=args.use_hard).cuda()
         memory.features = F.normalize(cluster_features, dim=1).cuda()
         memory.neg_dedup = args.neg_dedup
+        memory.ignore_outliers = args.ignore_outliers
+        memory.loss_terms = tuple(t.strip() for t in args.loss_terms.split(',') if t.strip())
 
         trainer.memory = memory
 
@@ -286,6 +294,11 @@ if __name__ == '__main__':
     parser.add_argument('--neg-dedup', action="store_true",
                         help="pick at most one (hardest) negative per cluster in the anchor loss; "
                              "recommended for large K to cap false-negative repulsion")
+    parser.add_argument('--ignore-outliers', action="store_true",
+                        help="drop DBSCAN outliers (pseudo label -1) from the L_anc negative pool")
+    parser.add_argument('--loss-terms', type=str, default='anc,tok,pro',
+                        help="comma list of loss terms to sum: anc (anchor), tok (patch/token), "
+                             "pro (cluster prototype). e.g. 'tok,pro' drops L_anc")
     parser.add_argument('--patch-rate', type=float, default=0.075, help="noise patch rate for patch refine")
     parser.add_argument('--positive-rate', type=int, default=3, help="positive sample number for patch refine")
     parser.add_argument('--height', type=int, default=256, help="input height")
