@@ -197,17 +197,17 @@ if __name__ == '__main__':
     parser.add_argument('-d', '--dataset', type=str, default='VeRi',  # market1501, VeRi, VehicleID
                         choices=datasets.names())
     parser.add_argument('--logs-dir', type=str, metavar='PATH',
-                        default='/home/andy/main_code/log/VeRi/pass_imagenet_lup')
+                        default='./log/veri/VeRi/pass_imagenet_lup')
     parser.add_argument('--resume', type=str, metavar='PATH',
-                        default='/home/andy/main_code/log/VeRi/pass_imagenet_lup/model_best.pth.tar')
+                        default='./log/veri/VeRi/pass_imagenet_lup/model_best.pth.tar')
     parser.add_argument('--gpu', type=str, default='0,1,2,3')
-    parser.add_argument('-b', '--batch-size', type=int, default=2048)
+    parser.add_argument('-b', '--batch-size', type=int, default=512)
     parser.add_argument('--epochs', type=int, default=80)
     parser.add_argument('-pp', '--pretrained-path', type=str,
                         default=None)
     parser.add_argument('--data-dir', type=str, metavar='PATH',
-                        default='/home/andy/ICASSP_data/data/')
-    parser.add_argument('-j', '--workers', type=int, default=4)
+                        default='./data/')
+    parser.add_argument('-j', '--workers', type=int, default=16)
     parser.add_argument('--height', type=int, default=256, help="input height")
     parser.add_argument('--width', type=int, default=128, help="input width")
     parser.add_argument('--num-instances', type=int, default=8,

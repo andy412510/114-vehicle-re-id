@@ -285,29 +285,34 @@ def main_worker(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description="contrastive learning on unsupervised re-ID")
+    # defaults reproduce the adopted VeRi-776 configuration of the paper (39.1 mAP / 80.5 R1);
+    # for VehicleID pass -d VehicleID --epochs 60
     # data
-    parser.add_argument('-d', '--dataset', type=str, default='VehicleID',  # market1501, VeRi, VehicleID
+    parser.add_argument('-d', '--dataset', type=str, default='VeRi',  # market1501, VeRi, VehicleID
                         choices=datasets.names())
     parser.add_argument('--gpu', type=str, default='0,1,2,3')
     parser.add_argument('-b', '--batch-size', type=int, default=512)
-    parser.add_argument('--epochs', type=int, default=80)
-    parser.add_argument('-j', '--workers', type=int, default=4)
-    parser.add_argument('-K', type=int, default=8, help="negative samples number for instance memory")
-    parser.add_argument('--neg-dedup', action="store_true",
+    parser.add_argument('--epochs', type=int, default=40)
+    parser.add_argument('-j', '--workers', type=int, default=16)
+    parser.add_argument('-K', type=int, default=16, help="negative samples number for instance memory")
+    parser.add_argument('--neg-dedup', dest='neg_dedup', action="store_true", default=True,
                         help="pick at most one (hardest) negative per cluster in the anchor loss; "
-                             "recommended for large K to cap false-negative repulsion")
+                             "recommended for large K to cap false-negative repulsion (default: on)")
+    parser.add_argument('--no-neg-dedup', dest='neg_dedup', action="store_false",
+                        help="allow several negatives from the same cluster")
     parser.add_argument('--ignore-outliers', action="store_true",
                         help="drop DBSCAN outliers (pseudo label -1) from the L_anc negative pool")
     parser.add_argument('--loss-terms', type=str, default='anc,tok,pro',
                         help="comma list of loss terms to sum: anc (anchor), tok (patch/token), "
                              "pro (cluster prototype). e.g. 'tok,pro' drops L_anc")
-    parser.add_argument('--pos-select', type=str, default='hardest',
+    parser.add_argument('--pos-select', type=str, default='random',
                         choices=['hardest', 'random', 'easiest'],
                         help="which same-cluster instance is the positive of L_anc")
     parser.add_argument('--neg-select', type=str, default='hard',
                         choices=['hard', 'random'],
                         help="how the nu negatives of L_anc are drawn")
-    parser.add_argument('--patch-rate', type=float, default=0.075, help="noise patch rate for patch refine")
+    parser.add_argument('--patch-rate', type=float, default=0.0,
+                        help="noise patch rate for patch refine; 0.0 zeroes the token term (L_anc + L_pro only)")
     parser.add_argument('--positive-rate', type=int, default=3, help="positive sample number for patch refine")
     parser.add_argument('--height', type=int, default=256, help="input height")
     parser.add_argument('--width', type=int, default=128, help="input width")
@@ -317,7 +322,7 @@ if __name__ == '__main__':
                              "each i dentity has num_instances instances, "
                              "default: 0 (NOT USE)")
     # DBSCAN
-    parser.add_argument('--eps', type=float, default=0.7,
+    parser.add_argument('--eps', type=float, default=0.8,
                         help="max neighbor distance for DBSCAN")
     parser.add_argument('--eps-gap', type=float, default=0.02,
                         help="multi-scale criterion for measuring cluster reliability")
@@ -329,7 +334,7 @@ if __name__ == '__main__':
     # model
     parser.add_argument('-a', '--arch', type=str, default='vit_small',
                         choices=models.names())
-    parser.add_argument('-pp', '--pretrained-path', type=str, default='/home/andy/ICASSP_data/pretrain/PASS/pass_vit_small_full.pth')
+    parser.add_argument('-pp', '--pretrained-path', type=str, default='./pretrain/pass_imagenet_lup.pth')
     parser.add_argument('--features', type=int, default=0)
     parser.add_argument('--dropout', type=float, default=0)
     parser.add_argument('--momentum', type=float, default=0.2,
@@ -357,7 +362,7 @@ if __name__ == '__main__':
     # path
     working_dir = osp.dirname(osp.abspath(__file__))
     parser.add_argument('--data-dir', type=str, metavar='PATH',
-                        default='/home/andy/ICASSP_data/data/')
+                        default='./data/')
     parser.add_argument('--logs-dir', type=str, metavar='PATH',
                         default='./log/',
                         help="root log dir; <dataset>/<pretrain name> is appended automatically")

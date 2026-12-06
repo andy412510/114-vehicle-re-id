@@ -31,8 +31,9 @@ pretrain/
 └── pass_imagenet_lup.pth
 ```
 
-- VeRi-776：<https://vehiclereid.github.io/VeRi/>
-- VehicleID：<https://pkuml.org/resources/pku-vehicleid.html>
+所需額外資訊: 
+- VeRi-776 dataset
+- VehicleID dataset
 - PASS 預訓練 ViT-Small（`pass_imagenet_lup.pth`）：<https://github.com/CASIA-IVA-Lab/PASS-reID>
 
 ## 3. 訓練
@@ -41,6 +42,8 @@ pretrain/
 DATA_DIR=./data PRETRAIN=./pretrain/pass_imagenet_lup.pth bash scripts/train_veri.sh
 DATA_DIR=./data PRETRAIN=./pretrain/pass_imagenet_lup.pth bash scripts/train_vehicleid.sh
 ```
+
+`train/main.py` 的參數預設值就是 VeRi-776 的論文設定，資料和權重放在上面的位置時，直接執行 `python train/main.py` 即可。VehicleID 改用 `python train/main.py -d VehicleID --epochs 60`。
 
 GPU 預設 `0,1,2,3`，可用 `GPUS=4,5,6,7` 覆寫。兩支腳本都使用論文採用的設定：
 
@@ -54,7 +57,7 @@ GPU 預設 `0,1,2,3`，可用 `GPUS=4,5,6,7` 覆寫。兩支腳本都使用論�
 | `--eps` | 0.8 | DBSCAN 半徑（k-reciprocal Jaccard 距離，k1=30、k2=6） |
 | `--epochs` | 40（VeRi）/ 60（VehicleID） | |
 
-注意：`--loss-terms` 的預設值仍是 `anc,tok,pro`，token 項是靠 `--patch-rate 0.0` 關掉的，loss 和梯度都會歸零。不要拿掉這個參數。
+注意：`--loss-terms` 的預設值仍是 `anc,tok,pro`，token 項是靠 `--patch-rate 0.0`（預設值）關掉的，loss 和梯度都會歸零。不要把它改成非零值。`--neg-dedup` 預設開啟，要關掉時用 `--no-neg-dedup`。
 
 checkpoint 和 log 會寫到 `log/<veri|vehicleid>/<dataset>/pass_imagenet_lup/`。
 
