@@ -195,3 +195,12 @@ log.txt
 
 figs/
 vit_heatmap/
+
+# experiment records (kept locally, not part of the release)
+*.nohup
+nohup_*/
+*.driver.log
+.claude/
+train/log/
+VERI_RESULTS.md
+Visualization.md

@@ -1,100 +1,96 @@
-# TCMM: 車輛重識別專案 (Vehicle Re-identification)
+# DGM: Dual-Granularity Memory for Unsupervised Vehicle Re-identification
 
-本專案基於 TCMM (Trans-Contextual Memory Model) 與 Vision Transformer (ViT) 架構，針對 VeRi-776 資料集進行車輛重識別 (Vehicle ReID) 任務。專案包含完整的訓練、評估以及多種視覺化工具（t-SNE、Heatmap、DINO Attention、Ranking List）。
+DGM 是無監督車輛重識別方法，以 ViT-Small（PASS 預訓練）為 backbone，訓練時同時使用兩層記憶：
 
-## 1. 環境配置 (Environment Setup)
+- **cluster-level memory**：每個 DBSCAN 偽標籤一個 prototype，對應 prototype contrast loss（L_pro）。
+- **instance memory**：每張訓練影像一個 embedding，對應 anchor contrastive loss（L_anc）。正樣本從同一偽標籤中均勻抽取，負樣本挖掘 ν 個，每個偽群最多取一個。
 
-建議使用 Conda 建立 Python 3.8.19 環境：
+## 1. 環境
+
+Python 3.8、PyTorch 1.8.0、CUDA 11.1：
 
 ```bash
-# 建立並安裝核心依賴
-conda install pytorch==1.8.0 torchvision==0.9.0 torchaudio==0.8.0 cudatoolkit=11.1 -c pytorch -c conda-forge
-pip install -r requirements.txt
+conda env create -f environment.yml
+conda activate vehicle
 ```
 
-**核心依賴項目：**
-- PyTorch 1.8.0
-- scikit-learn 0.23.1
-- numpy 1.23.5
-- faiss-gpu 1.7.2
-- openTSNE
-- timm 0.3.4
+核心套件：PyTorch 1.8.0、torchvision 0.9.0、scikit-learn 0.23.1、numpy 1.23.5、faiss-gpu 1.7.2、timm 0.3.4。
 
-## 2. 資料集準備 (Dataset Preparation)
+## 2. 資料與預訓練權重
 
-1. 下載 **VeRi-776** 資料集。
-2. 下載預訓練模型（例如 `pass_imagenet_lup.pth`）。
-3. 確保資料夾結構符合預期，或在指令中指定 `--data-dir`。
+```
+data/
+├── VeRi/
+│   ├── image_train/
+│   ├── image_query/
+│   └── image_test/
+└── VehicleID/
+    ├── image/
+    └── train_test_split/   # train_list.txt, test_list_800/1600/2400.txt
+pretrain/
+└── pass_imagenet_lup.pth
+```
 
-## 3. 程式執行與路徑設定 (Usage & Configuration)
+- VeRi-776：<https://vehiclereid.github.io/VeRi/>
+- VehicleID：<https://pkuml.org/resources/pku-vehicleid.html>
+- PASS 預訓練 ViT-Small（`pass_imagenet_lup.pth`）：<https://github.com/CASIA-IVA-Lab/PASS-reID>
 
-### 常用路徑與參數設定
-在執行腳本時，可以透過參數修改設定：
-- `--data-dir`: 資料集路徑 (預設為 `data`)
-- `--logs-dir`: 日誌與模型儲存路徑 (預設為 `../logs`)
-- `--gpu`: 指定 GPU ID (預設為 `0`)
-- `--batch-size`: 批次大小 (預設為 `128`)
-- `--pretrained_path`: 預訓練模型路徑 (預設為 `../pass_imagenet_lup.pth`)
+## 3. 訓練
 
-### A. 模型訓練 (Training)
-直接執行訓練腳本：
 ```bash
-python train/main.py --data-dir [YOUR_DATA_PATH] --gpu 0
+DATA_DIR=./data PRETRAIN=./pretrain/pass_imagenet_lup.pth bash scripts/train_veri.sh
+DATA_DIR=./data PRETRAIN=./pretrain/pass_imagenet_lup.pth bash scripts/train_vehicleid.sh
 ```
-最佳模型將儲存於 `logs/model_best.pth.tar`。
 
-### B. 評估 (Evaluation)
-執行評估腳本以獲取 mAP 與 Rank-1 指標：
+GPU 預設 `0,1,2,3`，可用 `GPUS=4,5,6,7` 覆寫。兩支腳本都使用論文採用的設定：
+
+| 參數 | 值 | 意義 |
+|---|---|---|
+| `-b` / `--num-instances` | 512 / 8 | 每個 batch 64 個偽標籤 × 8 張影像 |
+| `-K` | 16 | L_anc 的負樣本數 ν |
+| `--neg-dedup` | on | 每個偽群最多取一個負樣本 |
+| `--pos-select` | `random` | 正樣本從同一偽標籤中均勻抽取 |
+| `--patch-rate` | 0.0 | 關閉 ViT token 項，只留 L_anc + L_pro |
+| `--eps` | 0.8 | DBSCAN 半徑（k-reciprocal Jaccard 距離，k1=30、k2=6） |
+| `--epochs` | 40（VeRi）/ 60（VehicleID） | |
+
+注意：`--loss-terms` 的預設值仍是 `anc,tok,pro`，token 項是靠 `--patch-rate 0.0` 關掉的，loss 和梯度都會歸零。不要拿掉這個參數。
+
+checkpoint 和 log 會寫到 `log/<veri|vehicleid>/<dataset>/pass_imagenet_lup/`。
+
+## 4. 評估
+
+- **VeRi-776**：訓練期間每 10 個 epoch 評估一次，結束時再用 `model_best.pth.tar` 評估一次。
+- **VehicleID**：`scripts/train_vehicleid.sh` 訓練完會接著執行 `train/evaluate.py`，跑官方 protocol（test size 800 / 1600 / 2400，每個 test size 隨機抽 10 次 gallery 後取平均）。
+
+單獨評估一個 checkpoint：
+
 ```bash
-python train/evaluate.py
+python train/evaluate.py -d VehicleID -b 512 --data-dir ./data \
+  --resume <path>/model_best.pth.tar --logs-dir <path>
 ```
 
-### C. 視覺化工具 (Visualization)
-本專案整合了多種視覺化功能，主要透過 `train/main_vis.py` 執行（需先有訓練好的模型）。
+加上 `--vis-rank` 會輸出 top-5 ranking list（預設 10 個 query，平均分布在 query list 上，輸出到 `figs/rank`）。
 
-1. **t-SNE 分佈圖**：
-   分析測試集特徵的空間分佈。
-   ```bash
-   python train/main_vis.py --visualize tsne
-   ```
-   輸出：`tsne_visualization.jpg` 儲存於 `logs` 目錄。
+## 5. 論文圖
 
-2. **Heatmap 熱力圖**：
-   生成指定圖片的注意力熱力圖。
-   ```bash
-   python train/main_vis.py --visualize heatmap --vis_image "path/to/image.jpg"
-   ```
-   輸出：`<image_name>_heatmap.png` 儲存於 `logs` 目錄。
+- `train/vis_rank_grid.py`：兩個 checkpoint 的 top-5 ranking list 對照圖。
+- `train/vis_t-sne.py --group-by paired`：ground-truth 與偽標籤的 t-SNE 對照圖。
 
-3. **DINO 自注意力圖 (Self-Attention)**：
-   分析 ViT 模型各個 head 的注意力分佈。
-   ```bash
-   python train/main_vis.py --visualize dino_attention --vis_image "path/to/image.jpg"
-   ```
-   輸出：於 `logs` 下建立新資料夾儲存注意力圖。
-
-4. **Ranking List 排序視覺化**：
-   此功能已整合在評估流程中，會輸出查詢圖片與對應的前幾名匹配結果。
-   範例結果可參考 `ranking_list_vis/` 資料夾。
-
-## 4. 檔案結構說明 (Project Structure)
+## 6. 檔案結構
 
 ```
-.
-├── train/
-│   ├── main.py              # 核心訓練腳本
-│   ├── main_vis.py          # 訓練與視覺化整合腳本
-│   ├── evaluate.py          # 評估指標計算
-│   ├── evaluate_heatmap.py  # 熱力圖評估
-│   ├── vis_t-sne.py         # 獨立 t-SNE 繪製工具
-│   └── TCMM/                # 核心模型、資料集處理與工具函式庫
-├── logs/                    # 訓練日誌與模型權重 (checkpoint)
-├── ranking_list_vis/        # Ranking List 視覺化結果示例
-├── requirements.txt         # 專案依賴清單
-└── pass_imagenet_lup.pth    # 預訓練權重文件
+scripts/                 # 論文設定的啟動腳本
+train/
+├── main.py              # 訓練（每個 epoch：抽特徵 → Jaccard → DBSCAN → 建 prototype → 訓練）
+├── evaluate.py          # 評估（含 VehicleID 官方 protocol）
+└── TCMM/
+    ├── models/cm.py     # ClusterMemory：L_pro、L_anc、兩層記憶的 momentum update
+    ├── datasets/        # VeRi、VehicleID
+    ├── utils/           # faiss Jaccard 距離、sampler、transforms
+    └── evaluation_metrics/
 ```
 
-## 5. 參考資料 (References)
-- [openTSNE](https://github.com/pavlin-policar/openTSNE)
-- [DINO Attention Visualization](https://github.com/facebookresearch/dino/blob/main/visualize_attention.py)
-- [Deep Person Re-ID (Ranking List Vis)](https://github.com/KaiyangZhou/deep-person-reid)
+## License
+
+見 `LICENSE`。
