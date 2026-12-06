@@ -14,7 +14,9 @@ conda env create -f environment.yml
 conda activate vehicle
 ```
 
-核心套件：PyTorch 1.8.0、torchvision 0.9.0、scikit-learn 0.23.1、numpy 1.23.5、faiss-gpu 1.7.2、timm 0.3.4。
+核心套件：PyTorch 1.8.0、torchvision 0.9.0、faiss-gpu 1.7.2（Jaccard 距離）、scikit-learn（DBSCAN）、opencv-python、matplotlib。
+
+硬體：論文的實驗使用 4 張 GTX 1080 Ti（11 GB），batch 512 由 DataParallel 平均分到 4 張卡。VeRi-776 訓練 40 個 epoch 約 7 小時。GPU 張數不同時 batch 的切法會改變，結果可能和論文有些微差異。
 
 ## 2. 資料與預訓練權重
 
@@ -43,7 +45,9 @@ DATA_DIR=./data PRETRAIN=./pretrain/pass_imagenet_lup.pth bash scripts/train_ver
 DATA_DIR=./data PRETRAIN=./pretrain/pass_imagenet_lup.pth bash scripts/train_vehicleid.sh
 ```
 
-`train/main.py` 的參數預設值就是 VeRi-776 的論文設定，資料和權重放在上面的位置時，直接執行 `python train/main.py` 即可。VehicleID 改用 `python train/main.py -d VehicleID --epochs 60`。
+所有指令都要在 repo 根目錄執行，預設路徑 `./data`、`./pretrain`、`./log` 都是相對於根目錄。
+
+`train/main.py` 的參數預設值就是 VeRi-776 的論文設定，資料和權重放在上面的位置時，直接執行 `python train/main.py` 即可。資料或權重在別的位置時，加上 `--data-dir <資料根目錄> -pp <權重路徑>`。VehicleID 改用 `python train/main.py -d VehicleID --epochs 60`。
 
 GPU 預設 `0,1,2,3`，可用 `GPUS=4,5,6,7` 覆寫。兩支腳本都使用論文採用的設定：
 
@@ -59,7 +63,9 @@ GPU 預設 `0,1,2,3`，可用 `GPUS=4,5,6,7` 覆寫。兩支腳本都使用論�
 
 注意：`--loss-terms` 的預設值仍是 `anc,tok,pro`，token 項是靠 `--patch-rate 0.0`（預設值）關掉的，loss 和梯度都會歸零。不要把它改成非零值。`--neg-dedup` 預設開啟，要關掉時用 `--no-neg-dedup`。
 
-checkpoint 和 log 會寫到 `log/<veri|vehicleid>/<dataset>/pass_imagenet_lup/`。
+checkpoint 和 log 會寫到 `log/<veri|vehicleid>/<dataset>/pass_imagenet_lup/`（用腳本時），直接執行 `python train/main.py` 則寫到 `log/<dataset>/pass_imagenet_lup/`。訓練結束時用 `model_best.pth.tar` 做最後測試，每個 query 的 top-5 ranking list 會存成圖片，放在 `ranking_list_vis/`（VeRi-776 共 1,678 張）。
+
+預期結果（VeRi-776）：mAP 39.1、Rank-1 80.5、Rank-5 84.7、Rank-10 87.7。`cudnn.benchmark` 開啟，固定 seed 也不保證每次結果完全相同，重跑的 mAP 約落在 ±0.3 內。
 
 ## 4. 評估
 
