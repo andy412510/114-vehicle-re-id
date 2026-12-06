@@ -76,7 +76,8 @@ def cmc(distmat, query_ids=None, gallery_ids=None,
     return ret.cumsum() / num_valid_queries
 
 def mean_ap(distmat, query_ids=None, gallery_ids=None,
-            query_cams=None, gallery_cams=None, query_img_paths=None, gallery_img_paths=None):
+            query_cams=None, gallery_cams=None, query_img_paths=None,
+            gallery_img_paths=None, vis_rank_indices=None, vis_rank_dir=None):
     distmat = to_numpy(distmat)
     m, n = distmat.shape
 
@@ -107,14 +108,19 @@ def mean_ap(distmat, query_ids=None, gallery_ids=None,
         aps.append(average_precision_score(y_true, y_score))
 
         # start plot top5 ##
-        filter_indices = indices[i][valid]
-        filter_matches = matches[i][valid]
+        # only for the requested queries: plotting every one of them writes
+        # thousands of PNGs and dominates the runtime
+        if query_img_paths is not None and (vis_rank_indices is None or i in vis_rank_indices):
+            filter_indices = indices[i][valid]
+            filter_matches = matches[i][valid]
 
-        top5_indices = filter_indices[:5]
-        top5_matches = filter_matches[:5]
-        
-        if query_img_paths is not None:
-            top5_plot(i, top5_indices=top5_indices, top5_matches=top5_matches, query_img_paths=query_img_paths, gallery_img_paths=gallery_img_paths)
+            top5_indices = filter_indices[:5]
+            top5_matches = filter_matches[:5]
+
+            out = top5_plot(i, top5_indices=top5_indices, top5_matches=top5_matches,
+                            query_img_paths=query_img_paths,
+                            gallery_img_paths=gallery_img_paths, out_dir=vis_rank_dir)
+            print('  rank-list query {:>5}  AP {:5.1%}  -> {}'.format(i, aps[-1], out))
 
     if len(aps) == 0:
         raise RuntimeError("No valid query")

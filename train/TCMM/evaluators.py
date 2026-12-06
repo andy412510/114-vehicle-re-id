@@ -80,7 +80,8 @@ def pairwise_distance(features, query=None, gallery=None):
 def evaluate_all(query_features, gallery_features, distmat, query=None, gallery=None,
                  query_ids=None, gallery_ids=None,
                  query_cams=None, gallery_cams=None,
-                 cmc_topk=(1, 5, 10), cmc_flag=False, vis_rank=False):
+                 cmc_topk=(1, 5, 10), cmc_flag=False, vis_rank=False,
+                 vis_rank_indices=None, vis_rank_dir=None):
     if query is not None and gallery is not None:
         query_ids = [pid for _, pid, _ in query]
         gallery_ids = [pid for _, pid, _ in gallery]
@@ -98,7 +99,9 @@ def evaluate_all(query_features, gallery_features, distmat, query=None, gallery=
         gallery_img_paths = None
 
     # Compute mean AP
-    mAP = mean_ap(distmat, query_ids, gallery_ids, query_cams, gallery_cams, query_img_paths, gallery_img_paths)
+    mAP = mean_ap(distmat, query_ids, gallery_ids, query_cams, gallery_cams,
+                  query_img_paths, gallery_img_paths,
+                  vis_rank_indices=vis_rank_indices, vis_rank_dir=vis_rank_dir)
     print('Mean AP: {:4.1%}'.format(mAP))
 
     if (not cmc_flag):
@@ -123,10 +126,13 @@ class Evaluator(object):
         super(Evaluator, self).__init__()
         self.model = model
 
-    def evaluate(self, data_loader, query, gallery, cmc_flag=False, rerank=False, vis_rank=False):
+    def evaluate(self, data_loader, query, gallery, cmc_flag=False, rerank=False,
+                 vis_rank=False, vis_rank_indices=None, vis_rank_dir=None):
         features, _ = extract_features(self.model, data_loader, cluster_features=False)
         distmat, query_features, gallery_features = pairwise_distance(features, query, gallery)
-        results = evaluate_all(query_features, gallery_features, distmat, query=query, gallery=gallery, cmc_flag=cmc_flag, vis_rank=vis_rank)
+        results = evaluate_all(query_features, gallery_features, distmat, query=query, gallery=gallery,
+                               cmc_flag=cmc_flag, vis_rank=vis_rank,
+                               vis_rank_indices=vis_rank_indices, vis_rank_dir=vis_rank_dir)
 
         if (not rerank):
             return results
@@ -135,4 +141,6 @@ class Evaluator(object):
         distmat_qq, _, _ = pairwise_distance(features, query, query)
         distmat_gg, _, _ = pairwise_distance(features, gallery, gallery)
         distmat = re_ranking(distmat.numpy(), distmat_qq.numpy(), distmat_gg.numpy())
-        return evaluate_all(query_features, gallery_features, distmat, query=query, gallery=gallery, cmc_flag=cmc_flag, vis_rank=vis_rank)
+        return evaluate_all(query_features, gallery_features, distmat, query=query, gallery=gallery,
+                            cmc_flag=cmc_flag, vis_rank=vis_rank,
+                            vis_rank_indices=vis_rank_indices, vis_rank_dir=vis_rank_dir)

@@ -14,13 +14,14 @@ RED = (0, 0, 255)
 width = 128
 height = 256
 topk = 5
-query_gallery_vis_dir = "ranking_list_vis"
+DEFAULT_VIS_DIR = "ranking_list_vis"
 
 def mkdir_if_missing(directory):
     if not os.path.exists(directory):
         os.makedirs(directory)
 
-def top5_plot(i, top5_indices=None, top5_matches=None, query_img_paths=None, gallery_img_paths=None):
+def top5_plot(i, top5_indices=None, top5_matches=None, query_img_paths=None,
+              gallery_img_paths=None, out_dir=None):
     qimg = cv2.imread(query_img_paths[i])
     qimg = cv2.resize(qimg, (width, height))
     qimg = cv2.copyMakeBorder(qimg, BW, BW, BW, BW, cv2.BORDER_CONSTANT, value=(0, 0, 0))
@@ -49,7 +50,9 @@ def top5_plot(i, top5_indices=None, top5_matches=None, query_img_paths=None, gal
         cv2.putText(grid_img, f"Gallery Rank {j + 1}", (start_x, MARGIN + TEXT_HEIGHT - 10), 
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
 
-    mkdir_if_missing(query_gallery_vis_dir)
+    out_dir = out_dir or DEFAULT_VIS_DIR
+    mkdir_if_missing(out_dir)
     output_filename = os.path.splitext(os.path.basename(query_img_paths[i]))[0] + ".png"
-    output_path = os.path.join(query_gallery_vis_dir, output_filename)
+    output_path = os.path.join(out_dir, output_filename)
     cv2.imwrite(output_path, grid_img)
+    return output_path

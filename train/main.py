@@ -236,6 +236,8 @@ def main_worker(args):
                                momentum=args.momentum, use_hard=args.use_hard).cuda()
         memory.features = F.normalize(cluster_features, dim=1).cuda()
         memory.neg_dedup = args.neg_dedup
+        memory.pos_select = args.pos_select
+        memory.neg_select = args.neg_select
         memory.ignore_outliers = args.ignore_outliers
         memory.loss_terms = tuple(t.strip() for t in args.loss_terms.split(',') if t.strip())
 
@@ -299,6 +301,12 @@ if __name__ == '__main__':
     parser.add_argument('--loss-terms', type=str, default='anc,tok,pro',
                         help="comma list of loss terms to sum: anc (anchor), tok (patch/token), "
                              "pro (cluster prototype). e.g. 'tok,pro' drops L_anc")
+    parser.add_argument('--pos-select', type=str, default='hardest',
+                        choices=['hardest', 'random', 'easiest'],
+                        help="which same-cluster instance is the positive of L_anc")
+    parser.add_argument('--neg-select', type=str, default='hard',
+                        choices=['hard', 'random'],
+                        help="how the nu negatives of L_anc are drawn")
     parser.add_argument('--patch-rate', type=float, default=0.075, help="noise patch rate for patch refine")
     parser.add_argument('--positive-rate', type=int, default=3, help="positive sample number for patch refine")
     parser.add_argument('--height', type=int, default=256, help="input height")

@@ -166,7 +166,25 @@ def main_worker(args):
         dataset = get_data(args.dataset, args.data_dir)
         test_loader = get_test_loader(args, dataset, args.height, args.width, args.batch_size, args.workers)
         evaluator = Evaluator(model)
-        evaluator.evaluate(test_loader, dataset.query, dataset.gallery, cmc_flag=True)
+
+        vis_rank_indices = None
+        if args.vis_rank:
+            if args.vis_rank_indices:
+                vis_rank_indices = set(int(i) for i in args.vis_rank_indices.split(',')
+                                       if i.strip() != '')
+            else:
+                # evenly spaced across the query list so the sample is not all
+                # from one identity, and identical for every checkpoint
+                vis_rank_indices = set(
+                    np.linspace(0, len(dataset.query) - 1,
+                                args.vis_rank_num).astype(int).tolist())
+            print('==> rank-list visualization for {} queries -> {}'
+                  .format(len(vis_rank_indices), args.vis_rank_dir))
+
+        evaluator.evaluate(test_loader, dataset.query, dataset.gallery, cmc_flag=True,
+                           vis_rank=args.vis_rank,
+                           vis_rank_indices=vis_rank_indices,
+                           vis_rank_dir=args.vis_rank_dir)
 
     end_time = time.monotonic()
     print('Total running time: ', timedelta(seconds=end_time - start_time))
@@ -214,4 +232,13 @@ if __name__ == '__main__':
     parser.add_argument('--feat-fusion', type=str, default='cat')
     parser.add_argument('--multi-neck', action="store_true")
     parser.add_argument('--use-hard', default=True)
+    # ranking-list visualization
+    parser.add_argument('--vis-rank', action='store_true',
+                        help="save top-5 ranking lists (green border = match)")
+    parser.add_argument('--vis-rank-num', type=int, default=10,
+                        help="how many queries to plot, spread evenly over the query list")
+    parser.add_argument('--vis-rank-indices', type=str, default=None,
+                        help="comma-separated query indices, overrides --vis-rank-num")
+    parser.add_argument('--vis-rank-dir', type=str, default='figs/rank',
+                        help="output directory for the ranking lists")
     main()

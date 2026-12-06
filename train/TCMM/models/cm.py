@@ -67,7 +67,7 @@ def _dedup_pick(cand_idx, labels_np, k):
 
 
 def anchor(batch_input, batch_labels, indexes, feature_memory, k, temp, momentum, neg_dedup=False,
-           ignore_outliers=False):
+           ignore_outliers=False, pos_select='hardest', neg_select='hard'):
     """
     The anchor contrastive loss implementation in our paper.(Andy Zhu)
     The idea is to find the hardest same cluster sample as positive sample. (the minimum cosine similarity)
@@ -79,6 +79,19 @@ def anchor(batch_input, batch_labels, indexes, feature_memory, k, temp, momentum
 
     ignore_outliers: drop DBSCAN outliers (pseudo label -1) from the negative pool.
     Positives are unaffected either way, since batch labels never contain -1.
+
+    pos_select: which same-cluster instance becomes the positive.
+      'hardest' (default) -> least similar, i.e. the rule the paper describes.
+      'random'            -> uniformly drawn from the same-cluster pool.
+      'easiest'           -> most similar.
+    'hardest' consumes no RNG, so it stays bit-identical to the pre-flag code.
+
+    neg_select: how the k negatives are drawn from the different-label pool.
+      'hard' (default) -> the k most similar, i.e. the rule the paper describes
+                          (with neg_dedup, at most one per pseudo cluster).
+      'random'         -> k drawn uniformly without replacement (with replacement
+                          only if the pool is smaller than k).
+    'hard' consumes no RNG, so the default path is unchanged.
     """
     instance_m = feature_memory.features.clone().detach()
     mat = torch.matmul(batch_input, instance_m.transpose(0, 1))
@@ -89,14 +102,32 @@ def anchor(batch_input, batch_labels, indexes, feature_memory, k, temp, momentum
     for i in range(batch_labels.size(0)):
         pos_labels = (feature_memory.labels == batch_labels[i])
         pos = mat[i, pos_labels]
-        positives.append(pos[torch.argmin(pos)])
+        if pos_select == 'hardest':
+            positives.append(pos[torch.argmin(pos)])
+        elif pos_select == 'easiest':
+            positives.append(pos[torch.argmax(pos)])
+        elif pos_select == 'random':
+            r = torch.randint(0, pos.numel(), (1,), device=pos.device)
+            positives.append(pos[r].squeeze())
+        else:
+            raise ValueError("unknown pos_select {!r}".format(pos_select))
         if ignore_outliers:
             neg_labels = torch.logical_and(feature_memory.labels != batch_labels[i],
                                            feature_memory.labels != -1)  # ignore -1
         else:
             neg_labels = (feature_memory.labels != batch_labels[i])  # pseudo labels w/ -1
         row = mat[i]
-        if neg_dedup:
+        if neg_select == 'random':
+            pool = row[neg_labels]
+            n = pool.size(0)
+            # indices are built on CPU: torch.randperm on a non-default CUDA
+            # device trips radix_sort (cudaErrorInvalidDevice) under DataParallel
+            # on torch 1.8. This mirrors trainers_baseline.py, which does the same.
+            if n >= k:
+                idx = pool[torch.randperm(n)[:k]]
+            else:
+                idx = pool[torch.randint(0, n, (k,))]
+        elif neg_dedup:
             # at most one (the hardest) instance per cluster: same-identity fragments
             # occupy few clusters, so false-negative repulsion is capped near K=4 levels
             masked = row.masked_fill(~neg_labels, -2.)
@@ -212,7 +243,9 @@ class ClusterMemory(nn.Module, ABC):
         if 'anc' in terms:
             anchor_out = anchor(inputs, targets, indexes, feature_memory, k, self.temp, self.momentum,
                                 neg_dedup=getattr(self, 'neg_dedup', False),
-                                ignore_outliers=getattr(self, 'ignore_outliers', False))
+                                ignore_outliers=getattr(self, 'ignore_outliers', False),
+                                pos_select=getattr(self, 'pos_select', 'hardest'),
+                                neg_select=getattr(self, 'neg_select', 'hard'))
             total = total + self.criterion(anchor_out, contrast_targets)
 
         if 'pro' in terms:

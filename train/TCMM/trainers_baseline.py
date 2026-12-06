@@ -25,10 +25,16 @@ def anchor(batch_input, batch_labels, indexes, feature_memory, k, temp, momentum
         positives.append(pos[torch.randint(0, pos.size(0), (1,))])
         neg_labels = (feature_memory.labels != batch_labels[i])  # pseudo labels w/ -1
         # neg_labels = torch.logical_and(feature_memory.labels != batch_labels[i], feature_memory.labels != -1)  # ignore -1
-        indices = torch.randperm(mat[i, neg_labels].size(0))
-        neg = mat[i, neg_labels][indices]
-        # neg = torch.sort(mat[i, neg_labels], descending=True)[0]
-        idx = neg[:k]
+        neg_pool = mat[i, neg_labels]
+        n_neg = neg_pool.size(0)
+        # neg = torch.sort(neg_pool, descending=True)[0]
+        if n_neg >= k:
+            idx = neg_pool[torch.randperm(n_neg)[:k]]
+        else:
+            # DBSCAN can produce a mega-cluster (e.g. VeRi at eps 0.8 puts ~34k/37k
+            # images in one cluster), leaving fewer than K out-of-cluster instances.
+            # Sample with replacement so every row keeps shape [K] and stack() works.
+            idx = neg_pool[torch.randint(0, n_neg, (k,))]
         negatives.append(idx)
     positives = torch.stack(positives)
     positives = positives.view(-1,1)

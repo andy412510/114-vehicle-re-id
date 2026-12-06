@@ -6,13 +6,13 @@
 python train/main.py \
 	-b 512 \
 	-d VehicleID \
-	-K 4 \
+	-K 16 \
 	--patch-rate 0.4 \
 	--gpu 0,1,2,3 \
 	-j 16 \
 	--eps 0.8 \
 	--epochs 40 \
-	--logs-dir ./log/k4_wo_ban_list/ \
+	--logs-dir ./log/k16_wo_ban_list/ \
 	--data-dir /home/andy/ICASSP_data/data/ \
 	-pp /home/andy/ICASSP_data/pretrain/PASS/pass_imagenet_lup.pth \
 	--neg-dedup \

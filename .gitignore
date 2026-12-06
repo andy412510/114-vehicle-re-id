@@ -192,3 +192,6 @@ log/
 ranking_list_vis/
 log.txt
 # End of https://www.toptal.com/developers/gitignore/api/linux,python
+
+figs/
+vit_heatmap/
